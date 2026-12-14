@@ -155,32 +155,75 @@ function renderScannedLines(){
  </div><div class="toolbar"><span class="muted">Line total incl. GST: ${fmt((Number(x.qty)||0)*(Number(x.rate)||0)*(1+(Number(x.gst)||0)/100))}</span><button type="button" class="danger smallbtn" onclick="pendingScannedLines.splice(${i},1);renderScannedLines()">Remove line</button></div></div>`).join('')||'<p class="empty">No item lines detected. Use Add item line to enter them manually.</p>';
 }
 function extractInvoiceFields(text){
- const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),gst=text.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b/i),dm=text.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);
- let invoice='';for(const line of lines){if(/invoice\s*(no|number|#)/i.test(line)){invoice=line.replace(/.*invoice\s*(no|number|#)\s*[:.#-]*/i,'').trim().slice(0,60);if(invoice)break}}
- let supplier='';for(const line of lines.slice(0,8)){if(line.length>3&&!/tax invoice|invoice|gstin|original|duplicate|date|phone|mobile|email|www\./i.test(line)){supplier=line.slice(0,90);break}}
- return {supplier,invoice,gstin:gst?gst[0].toUpperCase():'',date:dm?`${dm[3]}-${String(dm[2]).padStart(2,'0')}-${String(dm[1]).padStart(2,'0')}`:today()};
+ const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const gst=text.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b/i);
+ let invoice='';
+ for(let i=0;i<lines.length;i++){
+  if(/invoice\s*(?:no|number|#)/i.test(lines[i])){
+   const inline=lines[i].match(/invoice\s*(?:no|number|#)\s*[:.#-]*\s*([A-Z0-9][A-Z0-9/-]{3,})/i);
+   invoice=inline?inline[1]:((lines[i+1]||'').match(/\b[A-Z]{1,8}[-/][A-Z0-9/-]{3,}\b/i)||[])[0]||'';
+   if(invoice)break;
+  }
+ }
+ const dateText=(text.match(/\b\d{1,2}[-/.\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-/.\s]\d{2,4}\b/i)||text.match(/\b\d{1,2}[\/.-]\d{1,2}[\/.-]20\d{2}\b/i)||[])[0]||'';
+ let date=today();
+ if(dateText){
+  const parsed=new Date(dateText.replace(/\./g,'-'));
+  if(!Number.isNaN(parsed.getTime()))date=parsed.getFullYear()+'-'+String(parsed.getMonth()+1).padStart(2,'0')+'-'+String(parsed.getDate()).padStart(2,'0');
+  else {const m=dateText.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})$/);if(m)date=m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0')}
+ }
+ let supplier='';
+ for(const line of lines.slice(0,12)){
+  if(line.length>3&&!/tax invoice|invoice|gstin|original|duplicate|date|phone|mobile|email|www\.|d\.no|street|road|state name|ph no/i.test(line)&&! /^\d/.test(line)){supplier=line.replace(/\s{2,}/g,' ').slice(0,90);break}
+ }
+ return {supplier,invoice:invoice.slice(0,60),gstin:gst?gst[0].toUpperCase():'',date};
 }
 function extractInvoiceLines(text){
- const out=[];for(const raw of text.split(/\r?\n/)){const line=raw.replace(/\s+/g,' ').trim();if(line.length<5)continue;
- const m=line.match(/^(.{3,}?)\s+(\d+(?:\.\d+)?)\s+(?:₹|Rs\.?|INR)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(?:(\d{1,2})\s*%?)?(?:\s+\d[\d,.]*)?$/i);
- if(m){const name=m[1].replace(/^[\d.)-]+\s*/,'').trim(),qty=Number(m[2]),rate=Number(m[3].replace(/,/g,'')),gst=Number(m[4]||18);if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:18,batch:'',expiry:'',productId:''})}}
+ const out=[],batch=(text.match(/\bbatch\s*[:.-]?\s*([A-Z0-9/-]{4,})/i)||[])[1]||'',expiryText=(text.match(/\bexpiry\s*[:.-]?\s*(\d{1,2}[-/.\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-/.\s]\d{2,4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})/i)||[])[1]||'';
+ let expiry='';
+ if(expiryText){const d=new Date(expiryText.replace(/\./g,'-'));if(!Number.isNaN(d.getTime()))expiry=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+ for(const raw of text.split(/\r?\n/)){
+  const line=raw.replace(/\s+/g,' ').trim();if(line.length<8)continue;
+  const h=line.match(/^\s*\d{1,3}\s+(.+?)\s+(\d{6,8})\s+(.+)$/);
+  if(!h)continue;
+  const name=h[1].replace(/^[\d.)-]+\s*/,'').trim(),tail=h[3];
+  const m=tail.match(/(\d{1,2})\s*%?\s+([\d,]+(?:\.\d{1,2})?)\s+[A-Za-z]+\s+([\d,]+(?:\.\d{1,2})?)\s+[A-Za-z]+\s+([\d,]+(?:\.\d{1,2})?)/);
+  if(!m||!name)continue;
+  const gst=Number(m[1]),qty=Number(m[2].replace(/,/g,'')),rate=Number(m[3].replace(/,/g,''));
+  if(qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:18,batch,expiry,productId:''});
+ }
  return out.slice(0,100);
+}
+async function prepareOcrCanvas(source){
+ const scale=Math.max(1,Math.min(2.5,2200/source.width));
+ const canvas=document.createElement('canvas');canvas.width=Math.round(source.width*scale);canvas.height=Math.round(source.height*scale);
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(source,0,0,canvas.width,canvas.height);
+ const image=ctx.getImageData(0,0,canvas.width,canvas.height),data=image.data;
+ for(let i=0;i<data.length;i+=4){const gray=.299*data[i]+.587*data[i+1]+.114*data[i+2];const v=Math.max(0,Math.min(255,(gray-128)*1.25+128));data[i]=data[i+1]=data[i+2]=v}
+ ctx.putImageData(image,0,0);return canvas;
 }
 async function scanSupplierBill(){
  const file=$('supplierBillFile').files[0]||$('supplierBillCamera').files[0];if(!file){alert('Tap Choose bill from phone or Take photo now first.');return}
  if(!window.Tesseract){$('scanProgress').textContent='OCR engine unavailable. Check internet connection and reload.';return}
- $('scanProgress').textContent='Preparing bill for reading…';$('scanReview').hidden=true;
+ $('scanProgress').textContent='Preparing bill for clearer reading…';$('scanReview').hidden=true;
  try{
   let pages=[];
   if(file.type==='application/pdf'||file.name.toLowerCase().endsWith('.pdf')){
    if(!window.pdfjsLib)throw Error('PDF reader could not load. Check internet connection.');
    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
    const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;if(pdf.numPages>20)throw Error('PDF has more than 20 pages. Upload a shorter invoice.');
-   for(let n=1;n<=pdf.numPages;n++){ $('scanProgress').textContent=`Preparing PDF page ${n} of ${pdf.numPages}…`;const page=await pdf.getPage(n),vp=page.getViewport({scale:1.6}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;pages.push(canvas)}
-  }else pages=[file];
-  let textAll='';for(let i=0;i<pages.length;i++){$('scanProgress').textContent=`Reading bill text: page ${i+1} of ${pages.length}…`;const r=await Tesseract.recognize(pages[i],'eng');textAll+='\n'+(r.data.text||'')}
+   for(let n=1;n<=pdf.numPages;n++){$('scanProgress').textContent='Preparing PDF page '+n+' of '+pdf.numPages+'…';const page=await pdf.getPage(n),vp=page.getViewport({scale:2.4}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;pages.push(canvas)}
+  }else{
+   const bitmap=await createImageBitmap(file);pages=[bitmap];
+  }
+  let textAll='';
+  for(let i=0;i<pages.length;i++){
+   $('scanProgress').textContent='Enhancing and reading bill: page '+(i+1)+' of '+pages.length+'…';
+   const image=await prepareOcrCanvas(pages[i]);const r=await Tesseract.recognize(image,'eng');textAll+='\n'+(r.data.text||'');
+   if(pages[i].close)pages[i].close();
+  }
   $('scanRawText').textContent=textAll.trim();const f=extractInvoiceFields(textAll);$('scanSupplier').value=f.supplier;$('scanInvoice').value=f.invoice;$('scanDate').value=f.date;$('scanGstin').value=f.gstin;
-  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:18,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent=`Reading complete. ${lines.length} possible item line(s) detected. Verify every field before posting.`;
+  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:18,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent='Reading complete. '+lines.length+' possible item line(s) detected. Verify every field before posting.';
  }catch(err){$('scanProgress').textContent='Could not read this bill: '+(err.message||err);alert('Bill reading failed. Try a clear, well-lit photo or searchable PDF.')}
 }
 function postScannedBill(){
