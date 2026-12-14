@@ -155,32 +155,34 @@ function renderScannedLines(){
  </div><div class="toolbar"><span class="muted">Line total incl. GST: ${fmt((Number(x.qty)||0)*(Number(x.rate)||0)*(1+(Number(x.gst)||0)/100))}</span><button type="button" class="danger smallbtn" onclick="pendingScannedLines.splice(${i},1);renderScannedLines()">Remove line</button></div></div>`).join('')||'<p class="empty">No item lines detected. Use Add item line to enter them manually.</p>';
 }
 function extractInvoiceFields(text){
- const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),gst=text.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b/i),dm=text.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);
- let invoice='';for(const line of lines){if(/invoice\s*(no|number|#)/i.test(line)){invoice=line.replace(/.*invoice\s*(no|number|#)\s*[:.#-]*/i,'').trim().slice(0,60);if(invoice)break}}
- let supplier='';for(const line of lines.slice(0,8)){if(line.length>3&&!/tax invoice|invoice|gstin|original|duplicate|date|phone|mobile|email|www\./i.test(line)){supplier=line.slice(0,90);break}}
- return {supplier,invoice,gstin:gst?gst[0].toUpperCase():'',date:dm?`${dm[3]}-${String(dm[2]).padStart(2,'0')}-${String(dm[1]).padStart(2,'0')}`:today()};
+ const clean=text.replace(/\u00a0/g,' ').replace(/[ \t]+/g,' '),lines=clean.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),gst=clean.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b/i);
+ let invoice='';const im=clean.match(/invoice\s*(?:no\.?|number|#)\s*[:.#-]?\s*([A-Z0-9/-]{4,})/i);if(im)invoice=im[1].replace(/[.,]$/,'').slice(0,60);if(!invoice){const ix=lines.findIndex(x=>/invoice\s*(?:no\.?|number|#)/i.test(x));if(ix>=0)invoice=(lines[ix+1]||'').trim().slice(0,60)}
+ let supplier='';const sm=clean.match(/tax invoice\s+([A-Z][A-Z0-9 &.-]{4,}?)(?=\s+D\.?\s*NO\.?|,|\s+GSTIN|\s+Invoice No)/i);if(sm)supplier=sm[1].trim();if(!supplier)for(const line of lines.slice(0,10)){if(line.length>3&&!/tax invoice|invoice|gstin|original|duplicate|date|phone|mobile|email|www\./i.test(line)){supplier=line.slice(0,90);break}}
+ let date=today(),dm=clean.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/),named=clean.match(/\b(\d{1,2})[- ]([A-Za-z]{3,9})[- ,](20\d{2}|\d{2})\b/);
+ if(dm)date=dm[3]+'-'+String(dm[2]).padStart(2,'0')+'-'+String(dm[1]).padStart(2,'0');else if(named){const months={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12},m=months[named[2].slice(0,3).toLowerCase()];if(m)date=(named[3].length===2?'20'+named[3]:named[3])+'-'+String(m).padStart(2,'0')+'-'+String(named[1]).padStart(2,'0')}
+ return {supplier,invoice,gstin:gst?gst[0].toUpperCase():'',date};
 }
 function extractInvoiceLines(text){
- const out=[];for(const raw of text.split(/\r?\n/)){const line=raw.replace(/\s+/g,' ').trim();if(line.length<5)continue;
- const m=line.match(/^(.{3,}?)\s+(\d+(?:\.\d+)?)\s+(?:₹|Rs\.?|INR)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(?:(\d{1,2})\s*%?)?(?:\s+\d[\d,.]*)?$/i);
- if(m){const name=m[1].replace(/^[\d.)-]+\s*/,'').trim(),qty=Number(m[2]),rate=Number(m[3].replace(/,/g,'')),gst=Number(m[4]||18);if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:18,batch:'',expiry:'',productId:''})}}
+ const out=[],clean=text.replace(/\u00a0/g,' ').replace(/[ \t]+/g,' ');
+ const row=/([A-Z][A-Z0-9 ()/&.,+-]{3,}?)\s+(\d{8})\s+(\d{1,2})\s*%?\s+(\d+(?:,\d{3})*(?:\.\d+)?)\s+([A-Za-z]+)\s+(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+[A-Za-z]+\s+(\d+(?:,\d{3})*(?:\.\d{1,2})?)/gi;
+ let m;while((m=row.exec(clean))!==null){const name=m[1].trim(),gst=Number(m[3]),qty=Number(m[4].replace(/,/g,'')),rate=Number(m[6].replace(/,/g,''));if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:0,batch:'',expiry:'',productId:''})}
+ if(out.length)return out.slice(0,100);
+ for(const raw of clean.split(/\r?\n/)){const line=raw.trim();if(line.length<5)continue;const x=line.match(/^(.{3,}?)\s+(\d+(?:\.\d+)?)\s+(?:₹|Rs\.?|INR)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(?:(\d{1,2})\s*%?)?(?:\s+\d[\d,.]*)?$/i);if(x){const name=x[1].replace(/^[\d.)-]+\s*/,'').trim(),qty=Number(x[2]),rate=Number(x[3].replace(/,/g,'')),gst=Number(x[4]||0);if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:0,batch:'',expiry:'',productId:''})}}
  return out.slice(0,100);
 }
 async function scanSupplierBill(){
  const file=$('supplierBillFile').files[0]||$('supplierBillCamera').files[0];if(!file){alert('Tap Choose bill from phone or Take photo now first.');return}
- if(!window.Tesseract){$('scanProgress').textContent='OCR engine unavailable. Check internet connection and reload.';return}
  $('scanProgress').textContent='Preparing bill for reading…';$('scanReview').hidden=true;
  try{
-  let pages=[];
+  let textAll='';
   if(file.type==='application/pdf'||file.name.toLowerCase().endsWith('.pdf')){
    if(!window.pdfjsLib)throw Error('PDF reader could not load. Check internet connection.');
    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
    const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;if(pdf.numPages>20)throw Error('PDF has more than 20 pages. Upload a shorter invoice.');
-   for(let n=1;n<=pdf.numPages;n++){ $('scanProgress').textContent=`Preparing PDF page ${n} of ${pdf.numPages}…`;const page=await pdf.getPage(n),vp=page.getViewport({scale:1.6}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;pages.push(canvas)}
-  }else pages=[file];
-  let textAll='';for(let i=0;i<pages.length;i++){$('scanProgress').textContent=`Reading bill text: page ${i+1} of ${pages.length}…`;const r=await Tesseract.recognize(pages[i],'eng');textAll+='\n'+(r.data.text||'')}
+   for(let n=1;n<=pdf.numPages;n++){ $('scanProgress').textContent='Reading PDF text: page '+n+' of '+pdf.numPages+'…';const page=await pdf.getPage(n),content=await page.getTextContent(),pageText=content.items.map(x=>x.str||'').join(' ');if(pageText.replace(/\s/g,'').length>40)textAll+='\n'+pageText;else{const vp=page.getViewport({scale:2.2}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;if(!window.Tesseract)throw Error('OCR engine unavailable. Check internet connection.');const r=await Tesseract.recognize(canvas,'eng');textAll+='\n'+(r.data.text||'')}}
+  }else{if(!window.Tesseract)throw Error('OCR engine unavailable. Check internet connection.');$('scanProgress').textContent='Reading photo…';const r=await Tesseract.recognize(file,'eng');textAll=r.data.text||''}
   $('scanRawText').textContent=textAll.trim();const f=extractInvoiceFields(textAll);$('scanSupplier').value=f.supplier;$('scanInvoice').value=f.invoice;$('scanDate').value=f.date;$('scanGstin').value=f.gstin;
-  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:18,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent=`Reading complete. ${lines.length} possible item line(s) detected. Verify every field before posting.`;
+  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:0,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent='Reading complete. '+lines.length+' possible item line(s) detected. Verify every field before posting.';
  }catch(err){$('scanProgress').textContent='Could not read this bill: '+(err.message||err);alert('Bill reading failed. Try a clear, well-lit photo or searchable PDF.')}
 }
 function postScannedBill(){
