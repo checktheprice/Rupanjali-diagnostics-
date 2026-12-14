@@ -89,7 +89,7 @@ button,.btn{background:var(--teal);color:#fff;border:0;border-radius:9px;padding
 <div id="scanReview" hidden>
 <div class="notice"><b>Review required:</b> OCR can misread product names, quantities, prices, GST and dates. Correct every field and match each line to a product in your stock list before posting.</div>
 <div class="formgrid">
-<div class="field"><label>Supplier name</label><input id="scanSupplier" placeholder="Supplier name"></div>
+<div class="field"><label>Supplier name</label><input id="scanSupplier" placeholder="Supplier name"></div>\n<div class="field full"><label>Supplier address</label><input id="scanSupplierAddress" placeholder="Supplier address"></div>
 <div class="field"><label>Supplier invoice number</label><input id="scanInvoice" placeholder="Invoice number"></div>
 <div class="field"><label>Invoice date</label><input id="scanDate" type="date"></div>
 <div class="field"><label>Supplier GSTIN</label><input id="scanGstin" placeholder="Optional GSTIN"></div>
@@ -166,21 +166,50 @@ function extractInvoiceLines(text){
  if(m){const name=m[1].replace(/^[\d.)-]+\s*/,'').trim(),qty=Number(m[2]),rate=Number(m[3].replace(/,/g,'')),gst=Number(m[4]||18);if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:18,batch:'',expiry:'',productId:''})}}
  return out.slice(0,100);
 }
+async function fileAsBase64(file){
+ return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||'').split(',')[1]||'');reader.onerror=()=>reject(new Error('Could not read selected file.'));reader.readAsDataURL(file)});
+}
+function applyAiInvoice(data){
+ const f=data.invoice||data;
+ $('scanSupplier').value=f.supplierName||'';
+ $('scanSupplierAddress').value=f.supplierAddress||'';
+ $('scanInvoice').value=f.invoiceNumber||'';
+ $('scanDate').value=f.invoiceDate||'';
+ $('scanGstin').value=f.supplierGstin||'';
+ const lines=Array.isArray(data.items)?data.items:[];
+ pendingScannedLines=lines.slice(0,100).map(x=>({name:x.description||'',qty:Number(x.quantity)||1,rate:Number(x.unitRate)||0,gst:Number(x.gstRate)||0,batch:x.batchNumber||'',expiry:x.expiryDate||'',productId:''}));
+ $('scanRawText').textContent=data.rawText||'AI extraction completed. Check all fields against the original invoice.';
+ renderScannedLines();$('scanReview').hidden=false;
+ return lines.length;
+}
 async function scanSupplierBill(){
  const file=$('supplierBillFile').files[0]||$('supplierBillCamera').files[0];if(!file){alert('Tap Choose bill from phone or Take photo now first.');return}
- if(!window.Tesseract){$('scanProgress').textContent='OCR engine unavailable. Check internet connection and reload.';return}
- $('scanProgress').textContent='Preparing bill for reading…';$('scanReview').hidden=true;
+ $('scanProgress').textContent='Trying AI invoice reading…';$('scanReview').hidden=true;
+ try{
+  if(file.size>12*1024*1024)throw new Error('This file is larger than the 12 MB AI scan limit. Use a smaller photo/PDF.');
+  const base64=await fileAsBase64(file);
+  const response=await fetch('/api/scan-invoice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mimeType:file.type|| (file.name.toLowerCase().endsWith('.pdf')?'application/pdf':'image/jpeg'),fileName:file.name,base64})});
+  const result=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(result.error||'AI scan is unavailable. Using basic OCR instead.');
+  const count=applyAiInvoice(result);
+  $('scanProgress').textContent='AI extraction complete. '+count+' possible item line(s) found. Verify supplier, invoice number, date, quantities, rates, GST, batch and expiry before posting.';
+  return;
+ }catch(aiError){
+  $('scanProgress').textContent='AI scan unavailable ('+(aiError.message||'free quota or connection issue')+'). Trying on-device OCR; no paid service will be used automatically…';
+ }
+ if(!window.Tesseract){$('scanProgress').textContent+=' OCR engine unavailable. Check internet connection and reload.';return}
  try{
   let pages=[];
   if(file.type==='application/pdf'||file.name.toLowerCase().endsWith('.pdf')){
    if(!window.pdfjsLib)throw Error('PDF reader could not load. Check internet connection.');
    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
    const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;if(pdf.numPages>20)throw Error('PDF has more than 20 pages. Upload a shorter invoice.');
-   for(let n=1;n<=pdf.numPages;n++){ $('scanProgress').textContent=`Preparing PDF page ${n} of ${pdf.numPages}…`;const page=await pdf.getPage(n),vp=page.getViewport({scale:1.6}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;pages.push(canvas)}
+   for(let n=1;n<=pdf.numPages;n++){ $('scanProgress').textContent=`Preparing PDF page ${n} of ${pdf.numPages}…`;const page=await pdf.getPage(n),vp=page.getViewport({scale:2.2}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;pages.push(canvas)}
   }else pages=[file];
-  let textAll='';for(let i=0;i<pages.length;i++){$('scanProgress').textContent=`Reading bill text: page ${i+1} of ${pages.length}…`;const r=await Tesseract.recognize(pages[i],'eng');textAll+='\n'+(r.data.text||'')}
+  let textAll='';for(let i=0;i<pages.length;i++){$('scanProgress').textContent=`Basic OCR: page ${i+1} of ${pages.length}…`;const r=await Tesseract.recognize(pages[i],'eng');textAll+='\\n'+(r.data.text||'')}
   $('scanRawText').textContent=textAll.trim();const f=extractInvoiceFields(textAll);$('scanSupplier').value=f.supplier;$('scanInvoice').value=f.invoice;$('scanDate').value=f.date;$('scanGstin').value=f.gstin;
-  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:18,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent=`Reading complete. ${lines.length} possible item line(s) detected. Verify every field before posting.`;
+  $('scanSupplierAddress').value='';
+  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:18,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent=`Basic OCR complete. ${lines.length} possible item line(s) detected. Verify every field before posting.`;
  }catch(err){$('scanProgress').textContent='Could not read this bill: '+(err.message||err);alert('Bill reading failed. Try a clear, well-lit photo or searchable PDF.')}
 }
 function postScannedBill(){
