@@ -55,6 +55,7 @@ Rules:
 - Use YYYY-MM-DD for dates only when the date is clear; otherwise use an empty string.
 - Extract every visible product line. Do not treat totals, tax summaries, bank details, or addresses as products.
 - Keep product description faithful to the invoice. Do not invent missing values. Use null for unknown numeric values and "" for unknown text.
+- Extract discount as the printed line discount amount and taxableValue as the printed taxable line amount when shown. Use null when not shown.
 - GST rate must be the printed rate. Do not assume 18%.
 - Batch and expiry belong to the relevant item when visible.
 - Include warnings for unclear, conflicting, cropped, or unreadable fields.
@@ -116,9 +117,11 @@ Rules:
         description: String(item.description || ''),
         hsn: String(item.hsn || ''),
         unit: String(item.unit || ''),
-        quantity: Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : 1,
-        unitRate: Number.isFinite(Number(item.unitRate)) ? Number(item.unitRate) : 0,
-        gstRate: Number.isFinite(Number(item.gstRate)) ? Number(item.gstRate) : 0,
+        quantity: item.quantity == null || item.quantity === '' ? null : (Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : null),
+        unitRate: item.unitRate == null || item.unitRate === '' ? null : (Number.isFinite(Number(item.unitRate)) ? Number(item.unitRate) : null),
+        discount: item.discount == null || item.discount === '' ? 0 : (Number.isFinite(Number(item.discount)) ? Number(item.discount) : 0),
+        taxableValue: item.taxableValue == null || item.taxableValue === '' ? null : (Number.isFinite(Number(item.taxableValue)) ? Number(item.taxableValue) : null),
+        gstRate: item.gstRate == null || item.gstRate === '' ? null : (Number.isFinite(Number(item.gstRate)) ? Number(item.gstRate) : null),
         batchNumber: String(item.batchNumber || ''),
         expiryDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item.expiryDate || '')) ? item.expiryDate : ''
       })),
