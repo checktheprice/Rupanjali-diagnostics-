@@ -84,11 +84,12 @@ Rules:
     const payload = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
       const status = upstream.status === 429 ? 429 : (upstream.status === 403 ? 403 : 502);
+      const upstreamMessage = String(payload.error?.message || '').replace(/[\\r\\n]+/g, ' ').slice(0, 240);
       const message = upstream.status === 429
-        ? 'Gemini free-tier limit reached or request quota unavailable. Basic OCR will be used; no paid fallback is enabled.'
-        : upstream.status === 403
-          ? 'Gemini API access was denied. Check the API key and project settings.'
-          : 'Gemini could not process this invoice. Basic OCR will be used.';
+        ? 'Gemini free-tier limit reached (HTTP 429). Check AI Studio quota and retry. ' + upstreamMessage
+        : upstream.status === 403 || upstream.status === 401
+          ? 'Gemini API access denied (HTTP ' + upstream.status + '). Check API key validity, API restrictions and project access. ' + upstreamMessage
+          : 'Gemini API error (HTTP ' + upstream.status + '). ' + upstreamMessage;
       return res.status(status).json({ error: message });
     }
 
@@ -128,6 +129,6 @@ Rules:
       warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String).slice(0, 20) : []
     });
   } catch (error) {
-    return res.status(500).json({ error: 'Invoice scan service error. Basic OCR will be used.' });
+    return res.status(500).json({ error: 'Invoice scan service error: ' + String(error?.message || 'Unknown server error').slice(0, 240) });
   }
 };
