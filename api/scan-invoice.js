@@ -31,7 +31,9 @@ Read this supplier purchase invoice carefully. Return ONLY valid JSON with this 
     "supplierAddress": "",
     "supplierGstin": "",
     "invoiceNumber": "",
-    "invoiceDate": ""
+    "invoiceDate": "",
+    "amountPaid": null,
+    "totalAmount": null
   },
   "items": [
     {
@@ -54,6 +56,7 @@ Rules:
 - invoiceNumber must be the value explicitly labelled invoice no/number/bill no. Never use words such as "Dated", a date, GSTIN, phone number, or address as the invoice number.
 - Use YYYY-MM-DD for dates only when the date is clear; otherwise use an empty string.
 - Extract every visible product line. Do not treat totals, tax summaries, bank details, or addresses as products.
+- Extract the final invoice grand total and the amount actually paid/received against this invoice separately. Use null if not explicitly printed; do not copy the grand total into amountPaid unless the invoice clearly says it was fully paid.
 - Keep product description faithful to the invoice. Do not invent missing values. Use null for unknown numeric values and "" for unknown text.
 - Extract discount as the printed line discount amount and taxableValue as the printed taxable line amount when shown. Use null when not shown.
 - GST rate must be the printed rate. Do not assume 18%.
@@ -112,7 +115,9 @@ Rules:
         supplierAddress: String(invoice.supplierAddress || ''),
         supplierGstin: String(invoice.supplierGstin || ''),
         invoiceNumber: String(invoice.invoiceNumber || ''),
-        invoiceDate: String(invoice.invoiceDate || '')
+        invoiceDate: String(invoice.invoiceDate || ''),
+        amountPaid: invoice.amountPaid == null || invoice.amountPaid === '' ? null : (Number.isFinite(Number(invoice.amountPaid)) ? Number(invoice.amountPaid) : null),
+        totalAmount: invoice.totalAmount == null || invoice.totalAmount === '' ? null : (Number.isFinite(Number(invoice.totalAmount)) ? Number(invoice.totalAmount) : null)
       },
       items: items.map(item => ({
         description: String(item.description || ''),
