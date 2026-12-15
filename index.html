@@ -223,7 +223,7 @@ async function fileAsBase64(file){
 function applyAiInvoice(data){
  const f=data.invoice||data;
  $('scanSupplier').value=f.supplierName||'';$('scanSupplierAddress').value=f.supplierAddress||'';$('scanInvoice').value=f.invoiceNumber||'';$('scanDate').value=f.invoiceDate||'';$('scanGstin').value=f.supplierGstin||'';
- if(f.amountPaid!=null)$('scanPaid').value=Number(f.amountPaid);
+ $('scanPaid').value=f.amountPaid==null?0:Number(f.amountPaid);
  $('scanRawText').textContent=data.rawText||'AI extraction completed. Check every field against the original invoice.';
  const lines=Array.isArray(data.items)?data.items:[];
  pendingScannedLines=lines.slice(0,100).map(x=>{const line={name:x.description||'',qty:x.quantity==null?null:Number(x.quantity),rate:x.unitRate==null?null:Number(x.unitRate),gst:x.gstRate==null?null:Number(x.gstRate),hsn:x.hsn||'',unit:x.unit||'',discount:x.discount==null?0:Number(x.discount),taxableValue:x.taxableValue==null?null:Number(x.taxableValue),batch:x.batchNumber||'',expiry:x.expiryDate||'',productId:''};line.productId=matchScannedProduct(line.name);return line});
@@ -258,7 +258,7 @@ async function scanSupplierBill(){
   let textAll='';for(let i=0;i<pages.length;i++){$('scanProgress').textContent=`Basic OCR: page ${i+1} of ${pages.length}…`;const r=await Tesseract.recognize(pages[i],'eng');textAll+='\n'+(r.data.text||'')}
   $('scanRawText').textContent=textAll.trim();const f=extractInvoiceFields(textAll);$('scanSupplier').value=f.supplier;$('scanInvoice').value=f.invoice;$('scanDate').value=f.date;$('scanGstin').value=f.gstin;
   $('scanSupplierAddress').value='';
-  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:1,rate:0,gst:18,batch:'',expiry:'',productId:''}];renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent=`Basic OCR fallback complete. ${lines.length} possible item line(s) detected. Gemini error: ${typeof aiFailure!=='undefined'?aiFailure:'AI unavailable'}. Verify every field; do not post uncertain values.`;
+  const lines=extractInvoiceLines(textAll);pendingScannedLines=lines.length?lines:[{name:'',qty:null,rate:null,gst:null,batch:'',expiry:'',productId:''}];pendingScannedLines.forEach(line=>{line.productId=matchScannedProduct(line.name)});renderScannedLines();$('scanReview').hidden=false;$('scanProgress').textContent=`Basic OCR fallback complete. ${lines.length} possible item line(s) detected. Gemini error: ${typeof aiFailure!=='undefined'?aiFailure:'AI unavailable'}. Verify every field; do not post uncertain values.`;
  }catch(err){$('scanProgress').textContent='Could not read this bill: '+(err.message||err);alert('Bill reading failed. Try a clear, well-lit photo or searchable PDF.')}
 }
 function postScannedBill(){
