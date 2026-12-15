@@ -210,12 +210,19 @@ function extractInvoiceFields(text){
  const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),gst=text.match(/\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b/i),dm=text.match(/\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})\b/);
  let invoice='';for(const line of lines){if(/invoice\s*(no|number|#)/i.test(line)){invoice=line.replace(/.*invoice\s*(no|number|#)\s*[:.#-]*/i,'').trim().slice(0,60);if(/^(?:dated|date)\b/i.test(invoice))invoice='';if(invoice)break}}
  let supplier='';for(const raw of lines.slice(0,10)){const line=raw.replace(/\s+invoice\s*(?:no|number|#)?\b.*$/i,'').trim();if(line.length>3&&!/tax invoice|invoice|gstin|original|duplicate|dated|date|phone|mobile|email|www\./i.test(line)){supplier=line.slice(0,90);break}}
- return {supplier,invoice,gstin:gst?gst[0].toUpperCase():'',date:dm?`${dm[3]}-${String(dm[2]).padStart(2,'0')}-${String(dm[1]).padStart(2,'0')}`:today()};
+ let amountPaid=null,totalAmount=null;
+ for(const line of lines){
+  const m=line.match(/(?:amount\s+paid|paid\s+amount|received\s+amount|amount\s+received)\s*[:₹-]?\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d{1,2})?)/i);
+  if(m)amountPaid=Number(m[1].replace(/,/g,''));
+  const t=line.match(/(?:grand\s+total|invoice\s+total|total\s+amount|net\s+payable|amount\s+payable)\s*[:₹-]?\s*(?:₹|Rs\.?|INR)?\s*([\d,]+(?:\.\d{1,2})?)/i);
+  if(t)totalAmount=Number(t[1].replace(/,/g,''));
+ }
+ return {supplier,invoice,gstin:gst?gst[0].toUpperCase():'',date:dm?`${dm[3]}-${String(dm[2]).padStart(2,'0')}-${String(dm[1]).padStart(2,'0')}`:'',amountPaid,totalAmount};
 }
 function extractInvoiceLines(text){
  const out=[];for(const raw of text.split(/\r?\n/)){const line=raw.replace(/\s+/g,' ').trim();if(line.length<5)continue;
  const m=line.match(/^(.{3,}?)\s+(\d+(?:\.\d+)?)\s+(?:₹|Rs\.?|INR)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(?:(\d{1,2})\s*%?)?(?:\s+\d[\d,.]*)?$/i);
- if(m){const name=m[1].replace(/^[\d.)-]+\s*/,'').trim(),qty=Number(m[2]),rate=Number(m[3].replace(/,/g,'')),gst=Number(m[4]||18);if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:0,batch:'',expiry:'',productId:''})}}
+ if(m){const name=m[1].replace(/^[\d.)-]+\s*/,'').trim(),qty=Number(m[2]),rate=Number(m[3].replace(/,/g,'')),gst=Number(m[4]||18);if(name&&qty>0&&qty<100000&&rate>=0&&rate<1e8)out.push({name,qty,rate,gst:[0,5,12,18,28].includes(gst)?gst:null,batch:'',expiry:'',productId:''})}}
  return out.slice(0,100);
 }
 async function fileAsBase64(file){
@@ -241,7 +248,32 @@ async function scanSupplierBill(){
   if(!response.ok)throw new Error(result.error||'AI scan is unavailable. Using basic OCR instead.');
   const count=applyAiInvoice(result);
   const warnings=Array.isArray(result.warnings)?result.warnings:[];
-  $('scanProgress').textContent='Gemini AI extraction complete. '+count+' possible item line(s) found.'+(warnings.length?' Please review warnings: '+warnings.join(' | '):'')+' Verify supplier, invoice number, date, HSN, units, quantities, rates, discounts, GST, batch and expiry before posting.';
+  const missingHeader=!$('scanSupplier').value.trim()||!$('scanInvoice').value.trim()||!$('scanDate').value;
+  const incompleteLines=pendingScannedLines.some(x=>!x.name||x.qty==null||x.rate==null||x.gst==null||!x.hsn||!x.unit);
+  if(missingHeader||incompleteLines||!$('scanRawText').textContent){
+   $('scanProgress').textContent='AI found '+count+' item line(s), but some invoice fields are missing. Running on-device OCR to fill missing details…';
+   if(window.Tesseract){
+    try{
+     let ocrPages=[];
+     if(file.type==='application/pdf'||file.name.toLowerCase().endsWith('.pdf')){
+      if(!window.pdfjsLib)throw Error('PDF reader unavailable');
+      pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+      for(let n=1;n<=Math.min(pdf.numPages,20);n++){const pg=await pdf.getPage(n),vp=pg.getViewport({scale:2}),canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;await pg.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;ocrPages.push(canvas)}
+     }else ocrPages=[file];
+     let ocrText='';for(const pg of ocrPages){const rr=await Tesseract.recognize(pg,'eng');ocrText+='\n'+(rr.data.text||'')}
+     const oh=extractInvoiceFields(ocrText);
+     if(!$('scanSupplier').value.trim()&&oh.supplier)$('scanSupplier').value=oh.supplier;
+     if(!$('scanInvoice').value.trim()&&oh.invoice)$('scanInvoice').value=oh.invoice;
+     if(!$('scanDate').value&&oh.date)$('scanDate').value=oh.date;
+     if(!$('scanGstin').value.trim()&&oh.gstin)$('scanGstin').value=oh.gstin;
+     if(!$('scanPaid').value&&oh.amountPaid!=null)$('scanPaid').value=oh.amountPaid;
+     if(!$('scanTotal').value&&oh.totalAmount!=null)$('scanTotal').value=oh.totalAmount;
+     $('scanRawText').textContent=ocrText.trim()||$('scanRawText').textContent;
+    }catch(ocrErr){warnings.push('OCR could not supplement missing AI fields: '+ocrErr.message)}
+   }
+  }
+  $('scanProgress').textContent='Gemini AI extraction complete. '+count+' possible item line(s) found.'+(warnings.length?' Review: '+warnings.join(' | '):'')+' Missing fields remain blank when they could not be read; verify them against the original invoice.';
   return;
  }catch(aiError){
   var aiFailure=aiError.message||'Unknown Gemini error';
