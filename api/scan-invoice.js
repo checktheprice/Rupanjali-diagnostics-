@@ -50,15 +50,17 @@ Read this supplier purchase invoice carefully. Return ONLY valid JSON with this 
   "warnings": []
 }
 Rules:
-- Read the supplier's legal/business name separately from its postal address. Never put an address in supplierName.
-- invoiceNumber must be the value explicitly labelled invoice no/number/bill no. Never use words such as "Dated", a date, GSTIN, phone number, or address as the invoice number.
-- Use YYYY-MM-DD for dates only when the date is clear; otherwise use an empty string.
+- First inspect the invoice header and the "Supplier"/seller block. The seller is the issuer named near the top and/or beside the authorised-signatory statement; the "Buyer (Bill to)" block is the customer and must NOT be returned as supplier.
+- Read the supplier's legal/business name separately from its postal address. Never put an address in supplierName. Do not leave supplierName empty if a clear seller name is printed.
+- Find the value printed immediately after or below "Invoice No", "Invoice Number", "Bill No" or equivalent. In a side-by-side OCR layout, the number may appear on the same line after "Dated" or in the next visual cell. Return only that identifier; never return the word "Dated", a date, GSTIN, phone number, or address. If it cannot be distinguished, leave it empty and add a warning.
+- Find the invoice date printed beside "Dated" / "Date" in the invoice header, not delivery-note dates or buyer-order dates. Convert a clear date to YYYY-MM-DD; otherwise leave it empty and add a warning.
+- Extract the supplier GSTIN from the seller block, not the buyer block. Preserve the printed characters; if any character is unclear, add a warning.
 - Extract every visible product line. Do not treat totals, tax summaries, bank details, or addresses as products.
 - Keep product description faithful to the invoice. Do not invent missing values. Use null for unknown numeric values and "" for unknown text.
 - Extract discount as the printed line discount amount and taxableValue as the printed taxable line amount when shown. Use null when not shown.
 - GST rate must be the printed rate. Do not assume 18%.
 - Batch and expiry belong to the relevant item when visible.
-- Include warnings for unclear, conflicting, cropped, or unreadable fields.
+- Include warnings for every important field left blank, and for unclear, conflicting, cropped, or unreadable fields.
 - Do not calculate or guess values that are not printed.
 `;
 
